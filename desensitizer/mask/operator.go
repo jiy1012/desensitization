@@ -8,6 +8,9 @@ const Type = "MASK"
 
 type Operator struct{}
 
+// Desensitization keeps at most one third of the characters, split evenly
+// between head and tail and capped at four on each side. Strings shorter than
+// six characters are fully hidden.
 func (Operator) Desensitization(in any) (any, error) {
 	s, err := text.Input(in)
 	if err != nil {
@@ -18,12 +21,9 @@ func (Operator) Desensitization(in any) (any, error) {
 	}
 	r := []rune(s)
 	n := len(r)
-	if n < 5 {
+	keep := min(n/6, 4)
+	if keep == 0 {
 		return "****", nil
-	}
-	keep := 2
-	if n >= 12 {
-		keep = 4
 	}
 	return string(r[:keep]) + "****" + string(r[n-keep:]), nil
 }

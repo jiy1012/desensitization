@@ -57,8 +57,15 @@ func TestCycles(t *testing.T) {
 			t.Fatalf("%T: %v", v, err)
 		}
 	}
+	// Each list node costs one level, so long lists stay below the limit.
 	n = nil
-	for i := 0; i < 300; i++ {
+	for i := 0; i < 5000; i++ {
+		n = &node{n}
+	}
+	if err := Desensitization(n); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxDepth; i++ {
 		n = &node{n}
 	}
 	if err := Desensitization(n); !errors.Is(err, ErrDepth) {

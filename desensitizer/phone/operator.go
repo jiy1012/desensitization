@@ -17,7 +17,8 @@ func (Operator) Desensitization(in any) (any, error) {
 		return "", nil
 	}
 	n := len(s)
-	if n < 5 {
+	// Short numbers would expose most digits, so hide them entirely.
+	if n < 7 {
 		return "****", nil
 	}
 	start := n/2 - 2

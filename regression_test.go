@@ -7,12 +7,13 @@ import (
 
 func TestRules(t *testing.T) {
 	for _, tc := range []struct{ rule, input, want string }{
-		{"PHONE", "13812345678", "138****5678"}, {"PHONE", "123", "****"},
+		{"PHONE", "13812345678", "138****5678"}, {"PHONE", "123", "****"}, {"PHONE", "123456", "****"}, {"PHONE", "1234567", "1****67"},
 		{"EMAIL", "abc", "****"}, {"EMAIL", "a@b@c", "****"}, {"EMAIL", "ab@", "****"},
 		{"EMAIL", "张三丰@example.com", "张*丰@example.com"}, {"EMAIL", "example@example.com", "ex***le@example.com"},
 		{"CHINESE_NAME", "A", "*"}, {"CHINESE_NAME", "𠮷野家", "𠮷*家"}, {"CHINESE_NAME", "张三", "*三"},
 		{"CHINESE_IDCARD", "123456789012345678 ", "123***********5678"}, {"CHINESE_IDCARD", "wrong", "****"},
-		{"MASK", "中文测试", "****"}, {"MASK", "abcdef", "ab****ef"}, {"EMPTY", "abc", ""},
+		{"MASK", "中文测试", "****"}, {"MASK", "abcde", "****"}, {"MASK", "abcdef", "a****f"},
+		{"MASK", "abcdefghijkl", "ab****kl"}, {"MASK", "abcdefghijklmnopqrstuvwxyz", "abcd****wxyz"}, {"EMPTY", "abc", ""},
 	} {
 		t.Run(tc.rule+tc.input, func(t *testing.T) {
 			got, err := OperateByRule(tc.rule, tc.input)

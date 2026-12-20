@@ -41,12 +41,20 @@ func RegisterDesensitizer(name string, op Desensitizer) error {
 	return nil
 }
 
-func OperateByRule(name string, in any) (any, error) {
+func lookupDesensitizer(name string) (Desensitizer, error) {
 	mu.RLock()
 	op, ok := desensitizers[name]
 	mu.RUnlock()
 	if !ok {
 		return nil, ErrTypeNotFound
+	}
+	return op, nil
+}
+
+func OperateByRule(name string, in any) (any, error) {
+	op, err := lookupDesensitizer(name)
+	if err != nil {
+		return nil, err
 	}
 	return op.Desensitization(in)
 }
