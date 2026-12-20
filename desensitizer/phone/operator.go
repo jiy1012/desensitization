@@ -1,21 +1,33 @@
 package phone
 
+import (
+	"github.com/jiy1012/desensitization/desensitizer/internal/text"
+)
+
 const Type = "PHONE"
 
 type Operator struct{}
 
-// Desensitization
-// 脱敏规则
-// <5位 显示全部隐藏
-// 否则 显示前三后四
-func (Operator) Desensitization(in interface{}) (out interface{}, err error) {
-	inStr := in.(string)
-	if inStr == "" {
+func (Operator) Desensitization(in any) (any, error) {
+	s, err := text.Input(in)
+	if err != nil {
+		return nil, err
+	}
+	if s == "" {
 		return "", nil
 	}
-	l := len(inStr)
-	if l < 5 {
+	n := len(s)
+	if n < 5 {
 		return "****", nil
 	}
-	return inStr[:l/2-2] + "****" + inStr[l/2+2:], nil
+	start := n/2 - 2
+	for i := 0; i < n; i++ {
+		if i >= start && i < start+4 && s[i] == '*' {
+			continue
+		}
+		if s[i] < '0' || s[i] > '9' {
+			return "****", nil
+		}
+	}
+	return s[:start] + "****" + s[start+4:], nil
 }

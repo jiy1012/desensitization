@@ -1,26 +1,34 @@
 package chinese_name
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/jiy1012/desensitization/desensitizer/internal/text"
+)
 
 const Type = "CHINESE_NAME"
 
 type Operator struct{}
 
-// Desensitization
-// 脱敏规则
-// 2个字 显示最后一个字
-// 3-5个字 显示首尾各一个字
-// 6个字及以上显示首尾各两个字
-func (Operator) Desensitization(in interface{}) (out interface{}, err error) {
-	inStr := in.(string)
-	if inStr == "" {
+func (Operator) Desensitization(in any) (any, error) {
+	s, err := text.Input(in)
+	if err != nil {
+		return nil, err
+	}
+	if s == "" {
 		return "", nil
 	}
-	l := len(inStr)
-	if l < 3*3 {
-		return "*" + inStr[l-3:], nil
-	} else if l < 3*6 {
-		return inStr[:3] + strings.Repeat("*", l/3-2) + inStr[l-3:], nil
+	r := []rune(s)
+	n := len(r)
+	switch n {
+	case 1:
+		return "*", nil
+	case 2:
+		return "*" + string(r[1]), nil
 	}
-	return inStr[:6] + strings.Repeat("*", l/3-4) + inStr[l-6:], nil
+	keep := 1
+	if n >= 6 {
+		keep = 2
+	}
+	return string(r[:keep]) + strings.Repeat("*", n-2*keep) + string(r[n-keep:]), nil
 }

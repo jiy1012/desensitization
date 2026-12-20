@@ -1,47 +1,69 @@
-# desensitization
-golang版脱敏，通过结构体tag配置的方式，执行脱敏。可在api返回json时统一调用处理，减少业务逻辑代码侵入。
+﻿# desensitization
 
-使用方法：
-```
-type TestCommonFields struct {
-	Phone    string `json:"phone" desensitization:"PHONE"`
-	Email    string `json:"email" desensitization:"EMAIL"`
-	UserName string `json:"user_name" desensitization:"CHINESE_NAME"`
-	IDCard   string `json:"id_card" desensitization:"CHINESE_IDCARD"`
+Go 1.21+，无第三方依赖。通过结构体标签对 API 响应**原地脱敏**。
+
+```go
+import "github.com/jiy1012/desensitization"
+
+type User struct {
+    Phone string `json:"phone" desensitization:"PHONE"`
+    Email string `json:"email" desensitization:"EMAIL"`
+    Name string `json:"name" desensitization:"CHINESE_NAME"`
+    IDCard string `json:"id_card" desensitization:"CHINESE_IDCARD"`
 }
 
-	if err := Desensitization(&p); err != nil {
-		t.Errorf("Desensitization() error = %v", err)
-	}
+func response() (*User, error) {
+    u := &User{Phone: "13812345678", Email: "example@example.com"}
+    if err := desensitization.Desensitization(u); err != nil {
+        return nil, err // 不要继续输出部分脱敏的数据
+    }
+    return u, nil // 138****5678, ex***le@example.com
+}
 ```
 
-自定义脱敏规则:
-参考desensitizer文件夹下的规则，实现接口
-```
-const Type = "CHINESE_IDCARD"
+## 处理范围与错误
 
-type Operator struct{}
+- 顶层结构体、数组请传指针；按值传入返回 `ErrParamsShouldBePtr`。切片和 Map 可以直接传入。nil 跳过。
+- 遍历导出字段，支持多级指针、接口、嵌套结构体、数组、切片和 Map 值。Map 键不脱敏。没有标签的普通字符串不会自动识别敏感信息。
+- 指针和接口会解包；容器上的标签逐项应用到元素或 Map 值。结构体一般应在其内部字段标注规则；直接给结构体加标签时，该规则处理整个结构体。
+- 原地修改会影响共享引用。请使用独立的响应对象，不要并发修改同一对象。共享字段可能被处理多次，自定义规则宜保持幂等。
+- 循环引用返回 `ErrCycle`，递归深度超过 256 返回 `ErrDepth`。未知规则返回 `ErrTypeNotFound`，无法写回的规则结果返回 `ErrInvalidResult`。通过 `errors.Is` 判断包装后的错误。发生错误不回滚，调用方必须丢弃此次结果。
 
-// Desensitization
-// 脱敏规则
-// 15位 显示前三后四
-// 18位 显示前三后四
-func (Operator) Desensitization(in interface{}) (out interface{}, err error) {
-	inStr := in.(string)
-	if inStr == "" {
-		return "", nil
-	}
-	l := len(inStr)
-	if l == 15 {
-		return inStr[:3] + strings.Repeat("*", l-3-4) + inStr[l-4:], nil
-	} else if l == 18 {
-		return inStr[:3] + strings.Repeat("*", l-3-4) + inStr[l-4:], nil
-	}
-	return inStr, nil
+## 内置规则
+
+字符串规则支持命名字符串类型。空字符串保持为空，非法 UTF-8 隐藏为 `****`。非字符串传给字符串规则会返回错误，不再 panic。
+
+| 标签 | 行为 |
+| --- | --- |
+| `PHONE` | 数字号码隐藏中间四位，11 位保留前三后四；不足五位或含区号加号、空格等非数字格式时全部隐藏。支持再次处理已遮盖的中间四位。 |
+| `EMAIL` | 保留域名；前缀 1 字全隐藏，2 字留首字，3–5 字留首尾各一字，其余留首尾各两字。缺少或重复 @、前后为空等输入全部隐藏。不是完整邮件地址验证器。 |
+| `CHINESE_NAME` | 按 Unicode 码点处理；1 字全隐藏，2 字留末字，3–5 字留首尾各一字，其余留首尾各两字。 |
+| `CHINESE_IDCARD` | 去除首尾空白，15 或 18 位保留前三后四，允许 18 位末尾 X/x 和中段已遮盖的星号；异常格式全部隐藏，不校验生日及校验码。 |
+| `MASK` | 不足 5 字全部隐藏，5–11 字保留首尾各两字，12 字以上保留首尾各四字，中间替换为四个星号。 |
+| `EMPTY` | 返回空字符串。 |
+
+## 自定义规则
+
+```go
+type Hide struct{}
+
+func (Hide) Desensitization(in any) (any, error) {
+    return "[hidden]", nil
 }
 
+func register() error {
+    return desensitization.RegisterDesensitizer("HIDE", Hide{})
+}
 ```
-然后再调用之前注册即可
-```
-RegisterDesensitizer(email.Type, email.Operator{})
+
+注册后使用 `desensitization:"HIDE"` 或 `desensitization.OperateByRule("HIDE", value)`。重复注册替换同名规则，空白名称与 nil 操作器被拒绝。注册表支持并发读写；规则自身须支持并发、避免 panic，结果须可赋值或转换为目标类型。建议在启动时完成注册。
+
+## 测试
+
+```sh
+go test -coverpkg=./... ./...
+go vet ./...
+go test -race ./...
+go test -fuzz=FuzzRules -fuzztime=10s .
+go test -bench=. -benchmem -count=3 ./benchmark
 ```

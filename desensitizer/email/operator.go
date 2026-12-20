@@ -1,35 +1,46 @@
 package email
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jiy1012/desensitization/desensitizer/internal/text"
+)
 
 const Type = "EMAIL"
 
 type Operator struct{}
 
-// Desensitization
-// 脱敏规则
-// 以@符分隔 分为前缀和后缀
-// 前缀长度为1，不显示
-// 前缀长度为2，显示第一个,
-// 前缀长度为3-5，显示第一个和最后一个
-// 前缀长度为6以上，显示前两个和后两个
-func (Operator) Desensitization(in interface{}) (out interface{}, err error) {
-	inStr := in.(string)
-	if inStr == "" {
+func (Operator) Desensitization(in any) (any, error) {
+	s, err := text.Input(in)
+	if err != nil {
+		return nil, err
+	}
+	if s == "" {
 		return "", nil
 	}
-	pos := strings.Index(inStr, "@")
-	//l := len(inStr)
-	perfix := inStr[:pos]
-	//suffix := inStr[pos+1:]
-	if pos < 2 {
-		perfix = "*" + inStr[pos:]
-	} else if pos < 3 {
-		perfix = inStr[:1] + "*" + inStr[pos:]
-	} else if pos < 6 {
-		perfix = inStr[:1] + strings.Repeat("*", pos-2) + inStr[pos-1:]
-	} else {
-		perfix = inStr[:2] + strings.Repeat("*", pos-4) + inStr[pos-2:]
+	prefix, domain, ok := strings.Cut(s, "@")
+	if !ok || prefix == "" || domain == "" || strings.Contains(domain, "@") || strings.ContainsAny(s, " \t\r\n") {
+		return "****", nil
 	}
-	return perfix, nil
+	n := utf8.RuneCountInString(prefix)
+	if n == 1 {
+		return "*@" + domain, nil
+	}
+	if n == 2 {
+		_, size := utf8.DecodeRuneInString(prefix)
+		return prefix[:size] + "*@" + domain, nil
+	}
+	left, right := 0, len(prefix)
+	keep := 1
+	if n >= 6 {
+		keep = 2
+	}
+	for i := 0; i < keep; i++ {
+		_, first := utf8.DecodeRuneInString(prefix[left:])
+		left += first
+		_, last := utf8.DecodeLastRuneInString(prefix[:right])
+		right -= last
+	}
+	return prefix[:left] + strings.Repeat("*", n-2*keep) + s[right:], nil
 }

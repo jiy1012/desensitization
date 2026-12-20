@@ -1,25 +1,38 @@
 package chinese_idcard
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/jiy1012/desensitization/desensitizer/internal/text"
+)
 
 const Type = "CHINESE_IDCARD"
 
 type Operator struct{}
 
-// Desensitization
-// 脱敏规则
-// 15位 显示前三后四
-// 18位 显示前三后四
-func (Operator) Desensitization(in interface{}) (out interface{}, err error) {
-	inStr := in.(string)
-	if inStr == "" {
+func (Operator) Desensitization(in any) (any, error) {
+	s, err := text.Input(in)
+	if err != nil {
+		return nil, err
+	}
+	if s == "" {
 		return "", nil
 	}
-	l := len(inStr)
-	if l == 15 {
-		return inStr[:3] + strings.Repeat("*", l-3-4) + inStr[l-4:], nil
-	} else if l == 18 {
-		return inStr[:3] + strings.Repeat("*", l-3-4) + inStr[l-4:], nil
+	s = strings.TrimSpace(s)
+	n := len(s)
+	if n != 15 && n != 18 {
+		return "****", nil
 	}
-	return inStr, nil
+	for i, c := range s {
+		if i >= 3 && i < n-4 && c == '*' {
+			continue
+		}
+		if i == 17 && (c == 'X' || c == 'x') {
+			continue
+		}
+		if c < '0' || c > '9' {
+			return "****", nil
+		}
+	}
+	return s[:3] + strings.Repeat("*", n-7) + s[n-4:], nil
 }

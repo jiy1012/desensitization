@@ -1,148 +1,176 @@
 package desensitization
 
 import (
+	"errors"
+	"fmt"
 	"reflect"
+	"sync"
 )
 
-func Desensitization(obj interface{}) error {
-	rv := reflect.ValueOf(obj)
-	if !rv.IsValid() {
-		return nil
-	}
+var (
+	ErrInvalidResult = errors.New("invalid desensitizer result")
+	ErrCycle         = errors.New("cyclic reference during desensitization")
+	ErrDepth         = errors.New("desensitization depth exceeds 256")
+)
 
-	if rv.Kind() == reflect.Ptr {
-		if rv.IsNil() {
-			return nil
-		}
-		rv = rv.Elem()
+// Desensitization modifies obj in place. On error, discard the partially processed result.
+func Desensitization(obj any) error {
+	v := reflect.ValueOf(obj)
+	if v.Kind() == reflect.Struct || v.Kind() == reflect.Array {
+		return ErrParamsShouldBePtr
 	}
-
-	if isBasicType(rv.Kind()) {
-		return nil
-	}
-
-	switch rv.Kind() {
-	case reflect.Struct:
-		return processStruct(rv)
-	case reflect.Slice, reflect.Array:
-		return processSlice(rv, "")
-	case reflect.Interface:
-		if !rv.IsNil() {
-			return Desensitization(rv.Elem().Interface())
-		}
-	default:
-		return nil
-	}
-	return nil
+	return walk(v, "", nil, 0)
 }
-func processStruct(rv reflect.Value) error {
-	rt := rv.Type()
-	for i := 0; i < rv.NumField(); i++ {
-		field := rv.Field(i)
-		fieldType := rt.Field(i)
 
-		if !field.CanSet() {
+type fieldInfo struct {
+	index      int
+	name, rule string
+}
+
+var fieldsByType sync.Map // reflect.Type -> []fieldInfo; never cache operator instances.
+
+func fieldsFor(t reflect.Type) []fieldInfo {
+	if f, ok := fieldsByType.Load(t); ok {
+		return f.([]fieldInfo)
+	}
+	var fields []fieldInfo
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
 			continue
 		}
-
-		tag := fieldType.Tag.Get(TagKey)
-		switch field.Kind() {
-		case reflect.Struct:
-			if err := processStruct(field); err != nil {
-				return err
-			}
-		case reflect.Slice, reflect.Array:
-			if err := processSlice(field, tag); err != nil {
-				return err
-			}
-		case reflect.Interface:
-			if !field.IsNil() {
-				// 关键改进：获取接口实际值并递归处理
-				elem := field.Elem()
-				if elem.Kind() == reflect.Struct {
-					if elem.CanAddr() {
-						// 通过指针传递确保修改原始数据
-						if err := Desensitization(elem.Addr().Interface()); err != nil {
-							return err
-						}
-					} else {
-						// 处理不可寻址的结构体值：创建副本并回写
-						newVal := reflect.New(elem.Type()).Elem()
-						newVal.Set(elem)
-						if err := Desensitization(newVal.Addr().Interface()); err != nil {
-							return err
-						}
-						field.Set(newVal)
-					}
-				} else {
-					// 处理非结构体接口值
-					if err := Desensitization(field.Interface()); err != nil {
-						return err
-					}
-				}
-			}
-		default:
-			if tag != "" {
-				if err := processField(field, tag); err != nil {
-					return err
-				}
-			}
+		rule := f.Tag.Get(TagKey)
+		if rule == "" && !needsTraversal(f.Type.Kind()) {
+			continue
 		}
+		fields = append(fields, fieldInfo{i, f.Name, rule})
 	}
-	return nil
+	actual, _ := fieldsByType.LoadOrStore(t, fields)
+	return actual.([]fieldInfo)
 }
 
-func processSlice(field reflect.Value, tag string) error {
-	for i := 0; i < field.Len(); i++ {
-		elem := field.Index(i)
+// Track only active ancestors, not siblings that happen to share storage.
+type ancestor struct {
+	typ    reflect.Type
+	ptr    uintptr
+	length int
+	parent *ancestor
+}
+
+func walk(v reflect.Value, rule string, path *ancestor, depth int) error {
+	if depth > 256 {
+		return ErrDepth
+	}
+	switch v.Kind() {
+	case reflect.Invalid:
+		return nil
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+		if v.IsNil() {
+			return nil
+		}
+		current := ancestor{typ: v.Type(), ptr: v.Pointer(), parent: path}
+		if v.Kind() == reflect.Slice {
+			current.length = v.Len()
+		}
+		for p := path; p != nil; p = p.parent {
+			if p.ptr == current.ptr && p.typ == current.typ && p.length == current.length {
+				return ErrCycle
+			}
+		}
+		path = &current
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		return walk(v.Elem(), rule, path, depth+1)
+	case reflect.Interface:
+		if v.IsNil() {
+			return nil
+		}
+		elem := v.Elem()
 		switch elem.Kind() {
-		case reflect.Ptr:
-			if !elem.IsNil() {
-				if err := Desensitization(elem.Interface()); err != nil {
-					return err
-				}
+		case reflect.Pointer, reflect.Map, reflect.Slice:
+			return walk(elem, rule, path, depth+1)
+		}
+		if !v.CanSet() {
+			return ErrParamsShouldBePtr
+		}
+		tmp := reflect.New(elem.Type()).Elem()
+		tmp.Set(elem)
+		if err := walk(tmp, rule, path, depth+1); err != nil {
+			return err
+		}
+		v.Set(tmp)
+	case reflect.Struct:
+		if rule != "" {
+			return processField(v, rule)
+		}
+		for _, f := range fieldsFor(v.Type()) {
+			if err := walk(v.Field(f.index), f.rule, path, depth+1); err != nil {
+				return fmt.Errorf("%s: %w", f.name, err)
 			}
-		case reflect.Struct:
-			if err := processStruct(elem); err != nil {
-				return err
+		}
+	case reflect.Slice, reflect.Array:
+		if rule == "" && !needsTraversal(v.Type().Elem().Kind()) {
+			return nil
+		}
+		for i := 0; i < v.Len(); i++ {
+			if err := walk(v.Index(i), rule, path, depth+1); err != nil {
+				return fmt.Errorf("[%d]: %w", i, err)
 			}
-		case reflect.Interface:
-			if !elem.IsNil() {
-				if err := Desensitization(elem.Interface()); err != nil {
-					return err
-				}
+		}
+	case reflect.Map:
+		if rule == "" && !needsTraversal(v.Type().Elem().Kind()) {
+			return nil
+		}
+		it := v.MapRange()
+		for it.Next() {
+			key := it.Key()
+			// NaN keys cannot be updated by SetMapIndex.
+			if !key.Equal(key) {
+				return errors.New("cannot update non-reflexive map key")
 			}
-		default:
-			if tag != "" {
-				if err := processField(elem, tag); err != nil {
-					return err
-				}
+			elem := reflect.New(v.Type().Elem()).Elem()
+			elem.SetIterValue(it)
+			if err := walk(elem, rule, path, depth+1); err != nil {
+				return fmt.Errorf("map value: %w", err)
 			}
+			v.SetMapIndex(key, elem)
+		}
+	default:
+		if rule != "" {
+			return processField(v, rule)
 		}
 	}
 	return nil
 }
 
-func processField(field reflect.Value, tag string) error {
-	newVal, err := OperateByRule(tag, field.Interface())
+func needsTraversal(k reflect.Kind) bool {
+	switch k {
+	case reflect.Struct, reflect.Array, reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice:
+		return true
+	}
+	return false
+}
+
+func processField(field reflect.Value, rule string) error {
+	if !field.CanSet() {
+		return ErrParamsShouldBePtr
+	}
+	result, err := OperateByRule(rule, field.Interface())
 	if err != nil {
 		return err
 	}
-	nv := reflect.ValueOf(newVal)
-	if nv.Type().ConvertibleTo(field.Type()) {
-		field.Set(nv.Convert(field.Type()))
+	value := reflect.ValueOf(result)
+	if !value.IsValid() {
+		return ErrInvalidResult
 	}
+	if value.Type().AssignableTo(field.Type()) {
+		field.Set(value)
+		return nil
+	}
+	if !value.CanConvert(field.Type()) {
+		return fmt.Errorf("%w: %T to %s", ErrInvalidResult, result, field.Type())
+	}
+	field.Set(value.Convert(field.Type()))
 	return nil
-}
-
-func isBasicType(kind reflect.Kind) bool {
-	switch kind {
-	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32,
-		reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32,
-		reflect.Uint64, reflect.Uintptr, reflect.Float32, reflect.Float64,
-		reflect.Complex64, reflect.Complex128, reflect.String:
-		return true
-	default:
-		return false
-	}
 }

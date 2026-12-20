@@ -1,24 +1,29 @@
 package mask
 
+import (
+	"github.com/jiy1012/desensitization/desensitizer/internal/text"
+)
+
 const Type = "MASK"
 
 type Operator struct{}
 
-// Desensitization
-// 脱敏规则
-// <5位 显示全部隐藏
-// 否则 显示前三后四
-func (Operator) Desensitization(in interface{}) (out interface{}, err error) {
-	inStr := in.(string)
-	if inStr == "" {
+func (Operator) Desensitization(in any) (any, error) {
+	s, err := text.Input(in)
+	if err != nil {
+		return nil, err
+	}
+	if s == "" {
 		return "", nil
 	}
-	l := len(inStr)
-	if l < 5 {
+	r := []rune(s)
+	n := len(r)
+	if n < 5 {
 		return "****", nil
 	}
-	if l < 12 {
-		return inStr[:2] + "****" + inStr[l-2:], nil
+	keep := 2
+	if n >= 12 {
+		keep = 4
 	}
-	return inStr[:4] + "****" + inStr[l-4:], nil
+	return string(r[:keep]) + "****" + string(r[n-keep:]), nil
 }

@@ -1,7 +1,8 @@
 package desensitization
 
 import (
-	"fmt"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -30,11 +31,10 @@ func TestDesensitizationCommonFields(t *testing.T) {
 		Email:    "example@example.com",
 		UserName: "刘亿",
 	}
-	fmt.Println(p)
 	if err := Desensitization(&p); err != nil {
 		t.Errorf("Desensitization() error = %v", err)
 	}
-	fmt.Println(p)
+	assertMasked(t, p)
 }
 
 func TestDesensitizationArrayFields(t *testing.T) {
@@ -42,22 +42,20 @@ func TestDesensitizationArrayFields(t *testing.T) {
 		Phones: []string{"11111111111", "22222222222"},
 		Emails: []string{"example@example.com", "example1@example1.com"},
 	}
-	fmt.Println(p)
 	if err := Desensitization(&p); err != nil {
 		t.Errorf("Desensitization() error = %v", err)
 	}
-	fmt.Println(p)
+	assertMasked(t, p)
 }
 func TestDesensitizationStructFields(t *testing.T) {
 	p := TestStructFields{PhoneAndEmail: TestCommonFields{
 		Phone: "11111111111",
 		Email: "example@example.com",
 	}}
-	fmt.Println(p)
 	if err := Desensitization(&p); err != nil {
 		t.Errorf("Desensitization() error = %v", err)
 	}
-	fmt.Println(p)
+	assertMasked(t, p)
 }
 
 func TestDesensitizationStructArrayFields(t *testing.T) {
@@ -99,11 +97,10 @@ func TestDesensitizationStructArrayFields(t *testing.T) {
 				UserName: "刘连个屁都没有",
 				IDCard:   "777777199911091121",
 			}}}
-	fmt.Println(p)
 	if err := Desensitization(&p); err != nil {
 		t.Errorf("Desensitization() error = %v", err)
 	}
-	fmt.Println(p)
+	assertMasked(t, p)
 }
 func TestDesensitizationArrayStructArrayFields(t *testing.T) {
 	p := []TestStructArrayFields{{
@@ -131,11 +128,10 @@ func TestDesensitizationArrayStructArrayFields(t *testing.T) {
 				Phone: "66666666666",
 				Email: "example6@example6.com",
 			}}}}
-	fmt.Println(p)
 	if err := Desensitization(&p); err != nil {
 		t.Errorf("Desensitization() error = %v", err)
 	}
-	fmt.Println(p)
+	assertMasked(t, p)
 }
 
 type Response struct {
@@ -162,11 +158,10 @@ func TestDesensitizationStructInterfaceArrayFields(t *testing.T) {
 		Email: "example2@example2.com",
 	})
 	p.Data = pData
-	fmt.Println(p)
 	if err := Desensitization(&p); err != nil {
 		t.Errorf("Desensitization() error = %v", err)
 	}
-	fmt.Println(p)
+	assertMasked(t, p)
 }
 
 func TestDesensitizationStructInterfaceStructFields(t *testing.T) {
@@ -182,9 +177,20 @@ func TestDesensitizationStructInterfaceStructFields(t *testing.T) {
 		Email: "example1@example1.com",
 	}
 	p.Data = pData
-	fmt.Println(p)
 	if err := Desensitization(&p); err != nil {
 		t.Errorf("Desensitization() error = %v", err)
 	}
-	fmt.Println(p)
+	assertMasked(t, p)
+}
+
+func assertMasked(t *testing.T, v any) {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, "111****1111") || strings.Contains(s, "11111111111") || strings.Contains(s, "example@") || strings.Contains(s, "example1@") {
+		t.Fatalf("unexpected response: %s", s)
+	}
 }
